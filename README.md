@@ -1,20 +1,10 @@
-### ![#f03c15](https://via.placeholder.com/15/f03c15/000000?text=+) **Experimental - Expect instability**
 # Mupen64 Lua
 
-[![Release](https://img.shields.io/github/v/release/mkdasher/mupen64-rr-lua-?label=Release)](https://github.com/mkdasher/mupen64-rr-lua-/releases)
-[<img src="https://img.shields.io/github/downloads/mkdasher/mupen64-rr-lua-/total?label=Downloads">]()
-[<img src="https://img.shields.io/discord/723573549607944272?label=Discord">](https://discord.gg/bxvZpwdFmW)
-
-
 [comment]: <> (Second image has to be inline so another approach is used)
-[**__\>\> Latest Release \<\<__**](https://github.com/mkdasher/mupen64-rr-lua-/releases/latest/)<br>
+[**__\>\> Click here for the most up-to-date version of Mupen64 \<\<__**](https://github.com/mupen64/mupen64-rr-lua/releases/latest/)<br>
 
-This repository contains the latest source code for continued development of Mupen64 - Nintendo 64 emulator with TAS support, and TASInput plugin. 
-
-This version includes <a href="https://imgur.com/a/SA2CgEB" target="_blank">new Features such as: AVISplit, Reset recording, WiiVC and Backwards Compatibility</a> options all in one.
-
-[comment]: <> ("Thanks a lot markdown for not having open in new feature guess i need html for this smh")
-[comment]: <> ("Update: not even this works... This is achievable using kramdown but the github preview renderer doesnt support it so we are stuck with this")
+This repository contains the the source code for version 1.0.9 of Mupen64 - Nintendo 64 emulator with TAS support, and TASInput plugin.
+It is only kept up to date to get this version working with modern tools and savestates. 
 
 
 # Building
@@ -26,9 +16,7 @@ Open either mupen or tasinput solution, on the top you can select Release or Deb
 # Debugging
 You can debug Mupen straight away by running it and placing breakpoints in Visual Studio, but since TASInput is a DLL it needs a host application. The .sln is setup in a way that automatically starts mupen (which you need to compile), however you must move the newly compiled TASInput binary **and .pdb file located in the same directory** to the plugins folder (this might be automated in the future)
 
-[comment]: <> (TODO: ADD PROJECT STRUCTURE EXPLANATION)
-
 # Links
-Discord: https://discord.gg/eZXbmguKEq<br>
-Releases: https://github.com/mkdasher/mupen64-rr-lua-/releases
+Discord (Mupen64 Server): https://discord.gg/eZXbmguKEq<br>
+Releases: https://github.com/SuperM789/mupen64-rr-lua/releases/
 
