@@ -28,6 +28,7 @@
 **/
 
 #include <zlib.h>
+#include <lz4frame.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,6 +58,9 @@ bool lockNoStWarn;
 
 static unsigned int slot = 0;
 static char fname[MAX_PATH] = {0,};
+
+static void savestates_load_gzip(char* filename, char* buf, bool silence_not_found_error);
+static void savestates_load_lz4(char* filename, char* buf, bool silence_not_found_error);
 
 void savestates_select_slot(unsigned int s)
 {
@@ -113,7 +117,7 @@ void savestates_save()
 	}
 
 	{
-		char str [256];
+		char str [512];
 		if(filename_f)
 			sprintf(str, "saving %-200s", filename);
 		else
@@ -201,8 +205,6 @@ void savestates_load(bool silenceNotFoundError)
 {
 #define BUFLEN 1024
 	char *filename, buf[BUFLEN];
-	gzFile f; //handle to st
-	int len, i;
 
 	savestates_job_success = TRUE;
    
@@ -217,7 +219,6 @@ void savestates_load(bool silenceNotFoundError)
 		sprintf(buf, "%d", slot);
 		strcat(filename, buf);
 	}
-
 	//tricky method, slot is greater than 9, so it uses a global fname array, imo bad programming there but whatever
 	else
 	{
@@ -225,7 +226,7 @@ void savestates_load(bool silenceNotFoundError)
 		strcpy(filename, fname);
 		//slot -= 10;
 	}
-	char str[256];
+	char str[512];
 
 	//print info about loading slot to console,
 	if (slot > 9)
@@ -238,206 +239,78 @@ void savestates_load(bool silenceNotFoundError)
 		sprintf(str, "Loading slot %d", slot);
 		sprintf(fname, "Slot %d", slot);
 	}
-	f = gzopen(filename, "rb");
+
+	DWORD file_att = GetFileAttributesA((LPCSTR)filename);
+#define FILE_INVALID(file_attributes) ((file_attributes) == INVALID_FILE_ATTRIBUTES || ((file_attributes) & FILE_ATTRIBUTE_DIRECTORY))
 
 	//try loading .savestate, workaround for discord...
-	if (f == NULL && slot > 9)
+	if (slot > 9 && FILE_INVALID(file_att))
 	{
 		filename[strlen(filename) - 3] = '\0';
 		strcat(filename, ".savestate");
-		f = gzopen(filename, "rb");
+		file_att = GetFileAttributesA((LPCSTR)filename);
 	}
 
     //failed opening st
-	if (f == NULL)
+	if (FILE_INVALID(file_att))
 	{
-		if (f == NULL)
-		{
-			if (silenceNotFoundError) {
-				printf("Silent st fail: Savestate \"%s\" not found.\n", filename);
-				return;
-			}
-			if (slot > 9)
-			{
-				//print .st not .savestate because
-				filename[strlen(filename) - 10] = '\0';
-				strcat(filename, ".st");
-			}
-			printf("Savestate \"%s\" not found.\n", filename); //full path for debug
-			free(filename);
-			warn_savestate(0, "Savestate not found"); // example: removing this (also happens sometimes normally) will make "loading slot" text flicker for like a milisecond which looks awful,
-												  // by moving the warn function it doesn't do this anymore 
+		if (silenceNotFoundError) {
+			printf("Silent st fail: Savestate \"%s\" not found.\n", filename);
 			savestates_job_success = FALSE;
+			free(filename);
 			return;
 		}
+		if (slot > 9)
+		{
+			//print .st not .savestate because
+			filename[strlen(filename) - 10] = '\0';
+			strcat(filename, ".st");
+		}
+		printf("Savestate \"%s\" not found.\n", filename); //full path for debug
+		free(filename);
+		warn_savestate(0, "Savestate not found"); // example: removing this (also happens sometimes normally) will make "loading slot" text flicker for like a milisecond which looks awful,
+												  // by moving the warn function it doesn't do this anymore 
+		savestates_job_success = FALSE;
+		return;
 	}
 	display_status(str);
-	free(filename);
 
-	//printf("--------st start---------\n");
-	gzread(f, buf, 32);
-	if (memcmp(buf, ROM_SETTINGS.MD5, 32))
+	char file_signature[4] = { 0 };
+	HANDLE file = CreateFileA(filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+	if (file == INVALID_HANDLE_VALUE)
 	{
-		if(!VCR_isRecording())
-		warn_savestate("Savestates Wrong Region", "Savestate Wrong Region");
-		else
-		warn_savestate("Savestates Wrong Region", "This savestate is from another ROM or version\nRecording will be stopped!",TRUE);
-
-		gzclose(f);
-		savestates_job_success = FALSE;
-		if (VCR_isRecording()) VCR_stopRecord(1);
-		else VCR_stopPlayback();
-		return;
+		if (!silenceNotFoundError)
+			warn_savestate("Savestate error", "Savestate file not found");
+		goto cleanup;
 	}
-   
-	gzread(f, &rdram_register, sizeof(RDRAM_register));
-	gzread(f, &MI_register, sizeof(mips_register));
-	gzread(f, &pi_register, sizeof(PI_register));
-	gzread(f, &sp_register, sizeof(SP_register));
-	gzread(f, &rsp_register, sizeof(RSP_register));
-	gzread(f, &si_register, sizeof(SI_register));
-	gzread(f, &vi_register, sizeof(VI_register));
-	gzread(f, &ri_register, sizeof(RI_register));
-	gzread(f, &ai_register, sizeof(AI_register));
-	gzread(f, &dpc_register, sizeof(DPC_register));
-	gzread(f, &dps_register, sizeof(DPS_register));
-	gzread(f, rdram, 0x800000);
-	gzread(f, SP_DMEM, 0x1000);
-	gzread(f, SP_IMEM, 0x1000);
-	gzread(f, PIF_RAM, 0x40);
-
-	gzread(f, buf, 24);
-	load_flashram_infos(buf);
-   
-	gzread(f, tlb_LUT_r, 0x100000);
-	gzread(f, tlb_LUT_w, 0x100000);
-   
-	gzread(f, &llbit, 4);
-	gzread(f, reg, 32*8);
-	for (i=0; i<32; i++) 
+	// file_att used as discard here. win32 expects that parameter to not be null.
+	if (!ReadFile(file, file_signature, sizeof(file_signature), &file_att, NULL))
 	{
-		gzread(f, reg_cop0+i, 4);
-		gzread(f, buf, 4); // for compatibility with old versions purpose
+		goto cleanup;
 	}
-	gzread(f, &lo, 8);
-	gzread(f, &hi, 8);
-	gzread(f, reg_cop1_fgr_64, 32*8);
-	gzread(f, &FCR0, 4);
-	gzread(f, &FCR31, 4);
-	gzread(f, tlb_e, 32*sizeof(tlb));
-	if (!dynacore && interpcore)
-		gzread(f, &interp_addr, 4);
+	LARGE_INTEGER file_size;
+	if (!GetFileSizeEx(file, &file_size))
+	{
+		goto cleanup;
+	}
+	CloseHandle(file);
+
+	if (!_memicmp(file_signature, "\x1F\x8B", 2))
+	{
+		savestates_load_gzip(filename, buf, silenceNotFoundError);
+	}
+	else if (!_memicmp(file_signature, "\x04\x22\x4D\x18", sizeof(file_signature)))
+	{
+		savestates_load_lz4(filename, buf, silenceNotFoundError);
+	}
 	else
 	{
-		int i;
-		gzread(f, &len, 4);
-		for (i=0; i<0x100000; i++) 
-			invalid_code[i] = 1;
-		jump_to(len);
-	}
-   
-	gzread(f, &next_interupt, 4);
-	gzread(f, &next_vi, 4);
-	gzread(f, &vi_field, 4);
-   
-	for (len = 0; len < BUFLEN; len += 8)
-	{
-		gzread(f, buf+len, 4);
-		if (*((unsigned long*)&buf[len]) == 0xFFFFFFFF) 
-			break;
-		gzread(f, buf+len+4, 4);
-	}
-	if (len == BUFLEN) { // Exhausted the buffer and still no terminator. Prevents the buffer overflow "Queuecrush".
-		fprintf(stderr, "Snapshot event queue terminator not reached.\n");
+		warn_savestate("Savestate error", "Savestate failed to decompress.");
 		savestates_job_success = FALSE;
-		warn_savestate("Savestate error", "Event queue too long (Savestate corrupted?)");
-		return;
 	}
-	load_eventqueue_infos(buf);
-      
-	BOOL movieSnapshot;
-	gzread(f, &movieSnapshot, sizeof(movieSnapshot));
-	if(VCR_isActive() && !movieSnapshot)
-	{
-		fprintf(stderr, "Can't load a non-movie snapshot while a movie is active.\n");
-		savestates_job_success = FALSE;
-		//goto failedLoad;
-	}
-   
-	if(movieSnapshot) // even if a movie isn't active we still want to parse through this in case other stuff is added later on in the save format
-	{
-		unsigned long movieInputDataSize = 0;
-		gzread(f, &movieInputDataSize, sizeof(movieInputDataSize));
-		char* local_movie_data = (char*)malloc(movieInputDataSize * sizeof(char));
-		int readBytes = gzread(f, local_movie_data, movieInputDataSize);
-		if(readBytes != movieInputDataSize)
-		{
-			fprintf(stderr, "Corrupt movie snapshot.\n");
-			if(local_movie_data)
-				free(local_movie_data);
-			savestates_job_success = FALSE;
-			goto failedLoad;
-		}
-		int code = VCR_movieUnfreeze(local_movie_data, movieInputDataSize);
-		if(local_movie_data) 
-			free(local_movie_data);
-		if(code != SUCCESS && !VCR_isIdle())
-		{
-			bool stop = false;
-			char errStr [1024];
-			strcpy(errStr, "Failed to load movie snapshot,\n");
-			switch(code)
-			{
-				case NOT_FROM_THIS_MOVIE: 
-					strcat(errStr, "snapshot not from this movie\n"); 
-					break;
-				case NOT_FROM_A_MOVIE:
-					strcat(errStr, "not a movie snapshot\n"); 
-					break;// shouldn't get here...
-				case INVALID_FRAME:
-					strcat(errStr, "invalid frame number\n");
-					break;
-				case WRONG_FORMAT: 
-					strcat(errStr, "wrong format\n");
-					stop = true;
-					break;
-			}
-			if (savestates_ignore_nonmovie_warnings) {
-				display_status("Warning: mismatched savestate\n");
-			}
-			else {
-				printWarning(errStr);
-				if (stop && VCR_isRecording()) VCR_stopRecord(1);
-				else if (stop) VCR_stopPlayback();
-				savestates_job_success = FALSE;
-				goto failedLoad;
-			}
-		}
-	}
-	else // loading a non-movie snapshot from a movie
-	{
-		if (VCR_isActive() && savestates_ignore_nonmovie_warnings) {
-			display_status("Warning: non-movie savestate\n");
-		}
-		else if (VCR_isActive()&&!silenceNotFoundError&&!lockNoStWarn)
-		{
-			if (MessageBox(NULL, "This savestate isn't from this movie, do you want to load it? (will desync your movie)", "Warning", MB_YESNO | MB_ICONWARNING)== 7) {
-			printf("[VCR]: Warning: The movie has been stopped to load this non-movie snapshot.\n");
-			if (VCR_isPlaying())
-				VCR_stopPlayback();
-			else
-				VCR_stopRecord(1);
-			}
-			lockNoStWarn = false; //reset
-		}
-	}
-	AtLoadStateLuaCallback();
-	//extern long m_currentSample;
-	//printf(".st frame: %d\n", m_currentSample);
-	//printf("--------st end-----------\n");
-failedLoad:
 
-	gzclose(f);
+	free(filename);
+
 	extern bool ignore,old_st;
 	//legacy .st fix, makes BEQ instruction ignore jump, because .st writes new address explictly.
 	//This should cause issues anyway but libultra seems to be flexible (this means there's a chance it fails).
@@ -456,5 +329,460 @@ failedLoad:
 		//printf(".st jump: %x, stopped here:%x\n", PC->addr, last_addr);
 		last_addr = PC->addr;
 	}
+
+	return;
+
+cleanup:
+	if (filename) free(filename);
+	if (file) CloseHandle(file);
+	savestates_job_success = FALSE;
 }
-#undef BUFLEN
+
+static void savestates_load_gzip(char* filename, char* buf, bool silence_not_found_error)
+{
+	int len, i;
+
+	//printf("--------st start---------\n");
+	gzFile f = gzopen(filename, "rb");
+	gzread(f, buf, 32);
+	if (memcmp(buf, ROM_SETTINGS.MD5, 32))
+	{
+		if (!VCR_isRecording())
+			warn_savestate("Savestates Wrong Region", "Savestate Wrong Region");
+		else
+			warn_savestate("Savestates Wrong Region", "This savestate is from another ROM or version\nRecording will be stopped!", TRUE);
+
+		gzclose(f);
+		savestates_job_success = FALSE;
+		if (VCR_isRecording()) VCR_stopRecord(1);
+		else VCR_stopPlayback();
+		return;
+	}
+
+	gzread(f, &rdram_register, sizeof(RDRAM_register));
+	gzread(f, &MI_register, sizeof(mips_register));
+	gzread(f, &pi_register, sizeof(PI_register));
+	gzread(f, &sp_register, sizeof(SP_register));
+	gzread(f, &rsp_register, sizeof(RSP_register));
+	gzread(f, &si_register, sizeof(SI_register));
+	gzread(f, &vi_register, sizeof(VI_register));
+	gzread(f, &ri_register, sizeof(RI_register));
+	gzread(f, &ai_register, sizeof(AI_register));
+	gzread(f, &dpc_register, sizeof(DPC_register));
+	gzread(f, &dps_register, sizeof(DPS_register));
+	gzread(f, rdram, 0x800000);
+	gzread(f, SP_DMEM, 0x1000);
+	gzread(f, SP_IMEM, 0x1000);
+	gzread(f, PIF_RAM, 0x40);
+
+	gzread(f, buf, 24);
+	load_flashram_infos(buf);
+
+	gzread(f, tlb_LUT_r, 0x100000);
+	gzread(f, tlb_LUT_w, 0x100000);
+
+	gzread(f, &llbit, 4);
+	gzread(f, reg, 32 * 8);
+	for (i = 0; i < 32; i++)
+	{
+		gzread(f, reg_cop0 + i, 4);
+		gzread(f, buf, 4); // for compatibility with old versions purpose
+	}
+	gzread(f, &lo, 8);
+	gzread(f, &hi, 8);
+	gzread(f, reg_cop1_fgr_64, 32 * 8);
+	gzread(f, &FCR0, 4);
+	gzread(f, &FCR31, 4);
+	gzread(f, tlb_e, 32 * sizeof(tlb));
+	if (!dynacore && interpcore)
+		gzread(f, &interp_addr, 4);
+	else
+	{
+		int i;
+		gzread(f, &len, 4);
+		for (i = 0; i < 0x100000; i++)
+			invalid_code[i] = 1;
+		jump_to(len);
+	}
+
+	gzread(f, &next_interupt, 4);
+	gzread(f, &next_vi, 4);
+	gzread(f, &vi_field, 4);
+
+	for (len = 0; len < BUFLEN; len += 8)
+	{
+		gzread(f, buf + len, 4);
+		if (*((unsigned long*)&buf[len]) == 0xFFFFFFFF)
+			break;
+		gzread(f, buf + len + 4, 4);
+	}
+	if (len == BUFLEN)
+	{ // Exhausted the buffer and still no terminator. Prevents the buffer overflow "Queuecrush".
+		fprintf(stderr, "Snapshot event queue terminator not reached.\n");
+		savestates_job_success = FALSE;
+		warn_savestate("Savestate error", "Event queue too long (Savestate corrupted?)");
+		gzclose(f);
+		return;
+	}
+	load_eventqueue_infos(buf);
+
+	BOOL movieSnapshot;
+	gzread(f, &movieSnapshot, sizeof(movieSnapshot));
+	if (VCR_isActive() && !movieSnapshot)
+	{
+		fprintf(stderr, "Can't load a non-movie snapshot while a movie is active.\n");
+		savestates_job_success = FALSE;
+		//goto failedLoad;
+	}
+
+	if (movieSnapshot) // even if a movie isn't active we still want to parse through this in case other stuff is added later on in the save format
+	{
+		unsigned long movieInputDataSize = 0;
+		gzread(f, &movieInputDataSize, sizeof(movieInputDataSize));
+		char* local_movie_data = (char*)malloc(movieInputDataSize * sizeof(char));
+		int readBytes = gzread(f, local_movie_data, movieInputDataSize);
+		if (readBytes != movieInputDataSize)
+		{
+			fprintf(stderr, "Corrupt movie snapshot.\n");
+			if (local_movie_data)
+				free(local_movie_data);
+			savestates_job_success = FALSE;
+			goto failedLoad;
+		}
+		int code = VCR_movieUnfreeze(local_movie_data, movieInputDataSize);
+		if (local_movie_data)
+			free(local_movie_data);
+		if (code != SUCCESS && !VCR_isIdle())
+		{
+			bool stop = false;
+			char errStr[1024];
+			strcpy(errStr, "Failed to load movie snapshot,\n");
+			switch (code)
+			{
+			case NOT_FROM_THIS_MOVIE:
+				strcat(errStr, "snapshot not from this movie\n");
+				break;
+			case NOT_FROM_A_MOVIE:
+				strcat(errStr, "not a movie snapshot\n");
+				break;// shouldn't get here...
+			case INVALID_FRAME:
+				strcat(errStr, "invalid frame number\n");
+				break;
+			case WRONG_FORMAT:
+				strcat(errStr, "wrong format\n");
+				stop = true;
+				break;
+			}
+			if (savestates_ignore_nonmovie_warnings)
+			{
+				display_status("Warning: mismatched savestate\n");
+			}
+			else
+			{
+				printWarning(errStr);
+				if (stop && VCR_isRecording()) VCR_stopRecord(1);
+				else if (stop) VCR_stopPlayback();
+				savestates_job_success = FALSE;
+				goto failedLoad;
+			}
+		}
+	}
+	else // loading a non-movie snapshot from a movie
+	{
+		if (VCR_isActive() && savestates_ignore_nonmovie_warnings)
+		{
+			display_status("Warning: non-movie savestate\n");
+		}
+		else if (VCR_isActive() && !silence_not_found_error && !lockNoStWarn)
+		{
+			if (MessageBox(NULL, "This savestate isn't from this movie, do you want to load it? (will desync your movie)", "Warning", MB_YESNO | MB_ICONWARNING) == 7)
+			{
+				printf("[VCR]: Warning: The movie has been stopped to load this non-movie snapshot.\n");
+				if (VCR_isPlaying())
+					VCR_stopPlayback();
+				else
+					VCR_stopRecord(1);
+			}
+			lockNoStWarn = false; //reset
+		}
+	}
+	AtLoadStateLuaCallback();
+	//extern long m_currentSample;
+	//printf(".st frame: %d\n", m_currentSample);
+	//printf("--------st end-----------\n");
+failedLoad:
+
+	gzclose(f);
+
+}
+
+static void savestates_load_lz4(char* filename, char* buf, bool silence_not_found_error)
+{
+#define LZ4_READ_CHUNK 64 * 1024 // 64 KB
+#define LZ4_INITIAL_LIM 11 * 1024 * 1024 // 11 MB
+#define LZ4_GROW_STEP 1 * 1024 * 1024 // 1 MB
+#define LZ4_GROW_LIM 64 * 1024 * 1024 // 64 MB
+	int i, len;
+	char* data = NULL;
+	char* src_buf = NULL;
+	HANDLE file = INVALID_HANDLE_VALUE;
+	LZ4F_dctx* lz4_ctx = NULL;
+
+	size_t data_cap = 12u * 1024u * 1024u;
+	size_t data_pos = 0;
+
+	data = (char*)malloc(data_cap);
+	if (!data) goto cleanup;
+
+	src_buf = (char*)malloc(LZ4_READ_CHUNK);
+	if (!src_buf) goto cleanup;
+
+	file = CreateFileA(filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+	if (file == INVALID_HANDLE_VALUE) { if (!silence_not_found_error) warn_savestate("Savestate error", "Savestate file not found"); goto cleanup; }
+
+	LZ4F_errorCode_t err = LZ4F_createDecompressionContext(&lz4_ctx, LZ4F_VERSION);
+	if (LZ4F_isError(err)) goto cleanup;
+
+	size_t next_hint = 1;
+
+	while (next_hint != 0)
+	{
+		DWORD bytes_read = 0;
+		if (!ReadFile(file, src_buf, LZ4_READ_CHUNK, &bytes_read, NULL)) goto cleanup;
+		if (bytes_read == 0) break;
+
+		size_t src_pos = 0;
+		while (src_pos < (size_t)bytes_read && next_hint != 0)
+		{
+			// 11MB is already a good enough buffer since savestates are like 10.5MB, but ai hallucinated some
+			// bullshit about modern mupen storing screenshots in savestates, which even tho false sounds like 
+			// the kind of BS auru would implement lmfao
+			// EDIT: what the fuck
+			if (data_cap - data_pos < LZ4_GROW_STEP)
+			{
+				size_t new_cap = data_cap + LZ4_GROW_STEP;
+				if (new_cap > LZ4_GROW_LIM) goto cleanup;
+				char* grown = (char*)realloc(data, new_cap);
+				if (!grown) goto cleanup;
+				data = grown;
+				data_cap = new_cap;
+			}
+
+			size_t src_chunk = (size_t)bytes_read - src_pos;
+			size_t dst_chunk = data_cap - data_pos;
+
+			next_hint = LZ4F_decompress(
+				lz4_ctx,
+				data + data_pos, &dst_chunk,
+				src_buf + src_pos, &src_chunk,
+				NULL
+			);
+
+			if (LZ4F_isError(next_hint)) { warn_savestate("Savestate error", "Savestate is corrupted or not in proper LZ4 format"); goto cleanup; }
+
+			src_pos += src_chunk;
+			data_pos += dst_chunk;
+		}
+	}
+	// truncated file check
+	if (next_hint != 0)
+		goto cleanup;
+
+	LZ4F_freeDecompressionContext(lz4_ctx);
+	CloseHandle(file);
+	free(src_buf);
+	lz4_ctx = NULL;
+	file = INVALID_HANDLE_VALUE;
+	src_buf = NULL;
+	
+	// lmaooooo gemini said it couldn't create a macro to replicate fread() with a memory buffer and i was like "bitch clanker check this shit"
+#define mem_read_position_var data_pos
+#define mem_read(buffer, dst, size) do { \
+	if ((size) > data_size - mem_read_position_var) goto cleanup; \
+	memcpy((dst), &(buffer)[mem_read_position_var], (size)); \
+	mem_read_position_var += (size); \
+} while (0);
+
+	size_t data_size = data_pos;
+	data_pos = 0;
+	mem_read(data, buf, 32);
+	if (memcmp(buf, ROM_SETTINGS.MD5, 32))
+	{
+		if (!VCR_isRecording())
+			warn_savestate("Savestate hash mismatch", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.");
+		else
+			warn_savestate("Savestate Wrong Region", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.\n"
+						   "Recording will be stopped!", TRUE);
+
+		if (VCR_isRecording()) VCR_stopRecord(1);
+		else VCR_stopPlayback();
+		goto cleanup;
+	}
+
+	mem_read(data, &rdram_register, sizeof(RDRAM_register));
+	mem_read(data, &MI_register, sizeof(mips_register));
+	mem_read(data, &pi_register, sizeof(PI_register));
+	mem_read(data, &sp_register, sizeof(SP_register));
+	mem_read(data, &rsp_register, sizeof(RSP_register));
+	mem_read(data, &si_register, sizeof(SI_register));
+	mem_read(data, &vi_register, sizeof(VI_register));
+	mem_read(data, &ri_register, sizeof(RI_register));
+	mem_read(data, &ai_register, sizeof(AI_register));
+	mem_read(data, &dpc_register, sizeof(DPC_register));
+	mem_read(data, &dps_register, sizeof(DPS_register));
+	mem_read(data, rdram, 0x800000);
+	mem_read(data, SP_DMEM, 0x1000);
+	mem_read(data, SP_IMEM, 0x1000);
+	mem_read(data, PIF_RAM, 0x40);
+
+	mem_read(data, buf, 24);
+	load_flashram_infos(buf);
+
+	mem_read(data, tlb_LUT_r, 0x100000);
+	mem_read(data, tlb_LUT_w, 0x100000);
+
+	mem_read(data, &llbit, 4);
+	mem_read(data, reg, 32 * 8);
+	for (i = 0; i < 32; i++)
+	{
+		mem_read(data, reg_cop0 + i, 4);
+		mem_read(data, buf, 4); // for compatibility with old versions purpose
+	}
+	mem_read(data, &lo, 8);
+	mem_read(data, &hi, 8);
+	mem_read(data, reg_cop1_fgr_64, 32 * 8);
+	mem_read(data, &FCR0, 4);
+	mem_read(data, &FCR31, 4);
+	mem_read(data, tlb_e, 32 * sizeof(tlb));
+	if (!dynacore && interpcore)
+	{
+		mem_read(data, &interp_addr, 4);
+	}
+	else
+	{
+		int i;
+		mem_read(data, &len, 4);
+		for (i = 0; i < 0x100000; i++)
+			invalid_code[i] = 1;
+		jump_to(len);
+	}
+
+	mem_read(data, &next_interupt, 4);
+	mem_read(data, &next_vi, 4);
+	mem_read(data, &vi_field, 4);
+
+	for (len = 0; len < BUFLEN; len += 8)
+	{
+		mem_read(data, buf + len, 4);
+		if (*((unsigned long*)&buf[len]) == 0xFFFFFFFF)
+			break;
+		mem_read(data, buf + len + 4, 4);
+	}
+	if (len == BUFLEN)
+	{ // Exhausted the buffer and still no terminator. Prevents the buffer overflow "Queuecrush".
+		fprintf(stderr, "Snapshot event queue terminator not reached.\n");
+		warn_savestate("Savestate error", "Event queue too long (Savestate corrupted?)");
+		goto cleanup;
+	}
+	load_eventqueue_infos(buf);
+
+	BOOL movieSnapshot;
+	mem_read(data, &movieSnapshot, sizeof(movieSnapshot));
+	if (VCR_isActive() && !movieSnapshot)
+	{
+		fprintf(stderr, "Can't load a non-movie snapshot while a movie is active.\n");
+		savestates_job_success = FALSE;
+		//goto failedLoad;
+	}
+
+	if (movieSnapshot) // even if a movie isn't active we still want to parse through this in case other stuff is added later on in the save format
+	{
+		unsigned long movieInputDataSize = 0;
+		mem_read(data, &movieInputDataSize, sizeof(movieInputDataSize));
+		if (movieInputDataSize > data_size - data_pos)
+			goto cleanup;
+		char* local_movie_data = (char*)malloc(movieInputDataSize * sizeof(char));
+		int readBytes = -1;
+		if (local_movie_data)
+		{
+			mem_read(data, local_movie_data, movieInputDataSize);
+			readBytes = movieInputDataSize;
+		}
+		if (readBytes != movieInputDataSize)
+		{
+			fprintf(stderr, "Corrupt movie snapshot.\n");
+			if (local_movie_data)
+				free(local_movie_data);
+			goto cleanup;
+		}
+		int code = VCR_movieUnfreeze(local_movie_data, movieInputDataSize);
+		if (local_movie_data)
+			free(local_movie_data);
+		if (code != SUCCESS && !VCR_isIdle())
+		{
+			bool stop = false;
+			char errStr[1024];
+			strcpy(errStr, "Failed to load movie snapshot,\n");
+			switch (code)
+			{
+			case NOT_FROM_THIS_MOVIE:
+				strcat(errStr, "snapshot not from this movie\n");
+				break;
+			case NOT_FROM_A_MOVIE:
+				strcat(errStr, "not a movie snapshot\n");
+				break;// shouldn't get here...
+			case INVALID_FRAME:
+				strcat(errStr, "invalid frame number\n");
+				break;
+			case WRONG_FORMAT:
+				strcat(errStr, "wrong format\n");
+				stop = true;
+				break;
+			}
+			if (savestates_ignore_nonmovie_warnings)
+			{
+				display_status("Warning: mismatched savestate\n");
+			}
+			else
+			{
+				printWarning(errStr);
+				if (stop && VCR_isRecording()) VCR_stopRecord(1);
+				else if (stop) VCR_stopPlayback();
+				goto cleanup;
+			}
+		}
+	}
+	else // loading a non-movie snapshot from a movie
+	{
+		if (VCR_isActive() && savestates_ignore_nonmovie_warnings)
+		{
+			display_status("Warning: non-movie savestate\n");
+		}
+		else if (VCR_isActive() && !silence_not_found_error && !lockNoStWarn)
+		{
+			if (MessageBox(NULL, "This savestate isn't from this movie, do you want to load it? (will desync your movie)", "Warning", MB_YESNO | MB_ICONWARNING) == 7)
+			{
+				printf("[VCR]: Warning: The movie has been stopped to load this non-movie snapshot.\n");
+				if (VCR_isPlaying())
+					VCR_stopPlayback();
+				else
+					VCR_stopRecord(1);
+			}
+			lockNoStWarn = false; //reset
+		}
+	}
+	AtLoadStateLuaCallback();
+	//extern long m_currentSample;
+	//printf(".st frame: %d\n", m_currentSample);
+	//printf("--------st end-----------\n");
+
+	free(data);
+	return;
+
+cleanup:
+	if (lz4_ctx) LZ4F_freeDecompressionContext(lz4_ctx);
+	if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+	free(src_buf);
+	free(data);
+	savestates_job_success = FALSE;
+}

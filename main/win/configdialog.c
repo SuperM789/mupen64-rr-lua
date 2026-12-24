@@ -63,7 +63,8 @@ BOOL CALLBACK OtherOptionsProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
     case WM_COMMAND:
         switch (LOWORD(wParam))
         {
-
+        case 0:
+            break;
         }
         break;
 

@@ -2331,7 +2331,7 @@ static void BGTZ()
    if (next_interupt <= Count) gen_interupt();
 }
 
-#undef SKIP_IDLE()
+#undef SKIP_IDLE
 
 static void ADDI()
 {
