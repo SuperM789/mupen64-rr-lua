@@ -359,9 +359,10 @@ static void savestates_load_gzip(char* filename, char* buf, bool silence_not_fou
 	if (memcmp(buf, ROM_SETTINGS.MD5, 32))
 	{
 		if (!VCR_isRecording())
-			warn_savestate("Savestates Wrong Region", "Savestate Wrong Region");
+			warn_savestate("Savestate hash mismatch", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.");
 		else
-			warn_savestate("Savestates Wrong Region", "This savestate is from another ROM or version\nRecording will be stopped!", TRUE);
+			warn_savestate("Savestate hash mismatch", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.\n"
+						   "Recording will be stopped!", TRUE);
 
 		gzclose(f);
 		savestates_job_success = FALSE;
@@ -625,7 +626,7 @@ static void savestates_load_lz4(char* filename, char* buf, bool silence_not_foun
 		if (!VCR_isRecording())
 			warn_savestate("Savestate hash mismatch", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.");
 		else
-			warn_savestate("Savestate Wrong Region", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.\n"
+			warn_savestate("Savestate hash mismatch", "Savestate header doesn't match ROM MD5 hash. Possible region mismatch or corrupted file.\n"
 						   "Recording will be stopped!", TRUE);
 
 		if (VCR_isRecording()) VCR_stopRecord(1);
