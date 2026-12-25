@@ -105,10 +105,10 @@ bool validRomExt(const char* filename) {
 	const char* str = getExt(filename);
 	if (str == "\0" || str == "0") return 0;
 	// z64,n64,v64,rom
-	return !stricmp(str, "z64") ||
-		   !stricmp(str, "n64") ||
-		   !stricmp(str, "v64") ||
-		   !stricmp(str, "rom");
+	return !_stricmp(str, "z64") ||
+		   !_stricmp(str, "n64") ||
+		   !_stricmp(str, "v64") ||
+		   !_stricmp(str, "rom");
 }
 
 static int find_file(char *argv)

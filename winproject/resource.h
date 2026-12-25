@@ -7,6 +7,9 @@
 #define MIN_WINDOW_W 500
 #define MIN_WINDOW_H 250
 
+// App icon
+#define IDI_M64ICONBIG   1
+
 #define IDR_MYMENU 101
 #define IDR_ACCEL 103
 #define ID_LOAD_CONFIG 105
@@ -52,7 +55,7 @@
 #define IDB_DOWN_ARROW 168
 #define IDI_SIF        169 
 #define IDI_M64ICONSMALL 180
-#define IDI_M64ICONBIG   181 
+
 //Lua
 #define IDD_LUAWINDOW 182
 #define IDD_LUAINPUTPROMPT 183
