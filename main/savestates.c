@@ -64,17 +64,18 @@ static void savestates_load_lz4(char* filename, char* buf, bool silence_not_foun
 
 void savestates_select_slot(unsigned int s)
 {
-   if (s > 9) 
-		 return;
-   slot = s;
+	if (s > 9) 
+		return;
+	slot = s;
 }
 
 void savestates_select_filename(const char *fn)
 {
-   slot += 10;
-   if (strlen((const char *)fn) >= MAX_PATH) //don't remove, this could happen when saving st with lua probably
-		 return;
-   strcpy(fname, (const char *)fn);
+	//don't remove, this could happen when saving st with lua probably
+	if (strlen((const char *)fn) >= MAX_PATH)
+		return;
+	slot += 10;
+	strcpy(fname, (const char *)fn);
 }
 
 unsigned const char * savestates_get_selected_filename()
@@ -198,7 +199,11 @@ void savestates_save()
 	AtSaveStateLuaCallback();
 	// /re-recording
 
-	gzclose(f);
+	if (gzclose(f) != Z_OK)
+	{
+		savestates_job_success = FALSE;
+		warn_savestate("Savestate error", "Failed to write savestate");
+	}
 }
 
 void savestates_load(bool silenceNotFoundError)
@@ -231,9 +236,9 @@ void savestates_load(bool silenceNotFoundError)
 	//print info about loading slot to console,
 	if (slot > 9)
 	{
-		_splitpath(filename, 0, 0, fname,0);
-		strcat(fname, ".st");
-		sprintf(str, "Loading %s", fname);
+		char base[MAX_PATH];
+		_splitpath(filename, 0, 0, base, 0);
+		sprintf(str, "Loading %s.st", base);
 	}
 	else{
 		sprintf(str, "Loading slot %d", slot);
@@ -244,7 +249,7 @@ void savestates_load(bool silenceNotFoundError)
 #define FILE_INVALID(file_attributes) ((file_attributes) == INVALID_FILE_ATTRIBUTES || ((file_attributes) & FILE_ATTRIBUTE_DIRECTORY))
 
 	//try loading .savestate, workaround for discord...
-	if (slot > 9 && FILE_INVALID(file_att))
+	if (slot > 9 && FILE_INVALID(file_att) && strlen(filename) >= 3)
 	{
 		filename[strlen(filename) - 3] = '\0';
 		strcat(filename, ".savestate");
@@ -306,7 +311,7 @@ void savestates_load(bool silenceNotFoundError)
 	else
 	{
 		warn_savestate("Savestate error", "Savestate failed to decompress.");
-		savestates_job_success = FALSE;
+		goto cleanup;
 	}
 
 	free(filename);
@@ -334,7 +339,7 @@ void savestates_load(bool silenceNotFoundError)
 
 cleanup:
 	if (filename) free(filename);
-	if (file) CloseHandle(file);
+	if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
 	savestates_job_success = FALSE;
 }
 
@@ -344,6 +349,12 @@ static void savestates_load_gzip(char* filename, char* buf, bool silence_not_fou
 
 	//printf("--------st start---------\n");
 	gzFile f = gzopen(filename, "rb");
+	if (!f)
+	{
+		savestates_job_success = FALSE;
+		return;
+	}
+
 	gzread(f, buf, 32);
 	if (memcmp(buf, ROM_SETTINGS.MD5, 32))
 	{
@@ -440,8 +451,8 @@ static void savestates_load_gzip(char* filename, char* buf, bool silence_not_fou
 		unsigned long movieInputDataSize = 0;
 		gzread(f, &movieInputDataSize, sizeof(movieInputDataSize));
 		char* local_movie_data = (char*)malloc(movieInputDataSize * sizeof(char));
-		int readBytes = gzread(f, local_movie_data, movieInputDataSize);
-		if (readBytes != movieInputDataSize)
+		int readBytes = local_movie_data ? gzread(f, local_movie_data, movieInputDataSize) : -1;
+		if (!local_movie_data || readBytes != movieInputDataSize)
 		{
 			fprintf(stderr, "Corrupt movie snapshot.\n");
 			if (local_movie_data)
@@ -586,7 +597,10 @@ static void savestates_load_lz4(char* filename, char* buf, bool silence_not_foun
 	}
 	// truncated file check
 	if (next_hint != 0)
+	{
+		warn_savestate("Savestate error", "Savestate file ended unexpectadely. Likely corrupted.");
 		goto cleanup;
+	}
 
 	LZ4F_freeDecompressionContext(lz4_ctx);
 	CloseHandle(file);

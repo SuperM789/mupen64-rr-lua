@@ -108,7 +108,7 @@ static FILE*  m_file = 0;
 int m_task = Idle;
 
 static SMovieHeader m_header;
-static BOOL m_readOnly = FALSE;
+static BOOL m_readOnly = TRUE;
 static bool m_loopMovie = false;
 
 long m_currentSample = -1;	// should = length_samples when recording, and be < length_samples when playing
